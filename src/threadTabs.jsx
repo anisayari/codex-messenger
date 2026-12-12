@@ -5,6 +5,8 @@ export default function ThreadTabs({
   contact,
   activeThreadId,
   loading = false,
+  switching = false,
+  locked = false,
   loadingError = "",
   isHistoryContact = false,
   onOpenProject,
@@ -42,7 +44,7 @@ export default function ThreadTabs({
   }
 
   function reorder(targetThreadId) {
-    if (!dragThreadId || dragThreadId === targetThreadId) return;
+    if (locked || !dragThreadId || dragThreadId === targetThreadId) return;
     const ids = threads.map((thread) => thread.id);
     const from = ids.indexOf(dragThreadId);
     const to = ids.indexOf(targetThreadId);
@@ -54,6 +56,7 @@ export default function ThreadTabs({
   }
 
   function threadLoadingStatus() {
+    if (switching) return <span className="thread-tab-loading" role="status">Chargement du fil…</span>;
     if (loading) {
       return <span className="thread-tab-loading"><i aria-hidden="true" />Anciens fils...</span>;
     }
@@ -79,7 +82,7 @@ export default function ThreadTabs({
         {projectCwd ? (
           <button
             className="new-thread-button"
-            type="button"
+            type="button" disabled={locked}
             title="Nouveau fil"
             aria-label="Demarrer un nouveau fil"
             onClick={() => onOpenProject(projectCwd)}
@@ -94,7 +97,7 @@ export default function ThreadTabs({
               activeThreadId === thread.id ? "active" : "",
               dragThreadId === thread.id ? "dragging" : ""
             ].filter(Boolean).join(" ")}
-            draggable
+            draggable={!locked}
             key={thread.id}
             onDragStart={(event) => {
               setDragThreadId(thread.id);
@@ -114,7 +117,7 @@ export default function ThreadTabs({
           >
             <button
               className={activeThreadId === thread.id ? "thread-tab active" : "thread-tab"}
-              type="button"
+              type="button" disabled={locked}
               title={thread.preview}
               onClick={() => onOpenThread(thread.id)}
             >
@@ -122,7 +125,7 @@ export default function ThreadTabs({
             </button>
             <button
               className="thread-tab-close"
-              type="button"
+              type="button" disabled={locked}
               title="Supprimer ce fil"
               aria-label={`Supprimer ${thread.preview}`}
               onClick={(event) => {
@@ -139,7 +142,7 @@ export default function ThreadTabs({
           <div className="thread-hidden-wrap" ref={hiddenMenuRef}>
             <button
               className={hiddenMenuOpen ? "thread-tab thread-hidden-toggle active" : "thread-tab thread-hidden-toggle"}
-              type="button"
+              type="button" disabled={locked}
               aria-haspopup="menu"
               aria-expanded={hiddenMenuOpen}
               title="Afficher les fils masques"
@@ -152,7 +155,7 @@ export default function ThreadTabs({
                 <div className="thread-hidden-title">Fils masques</div>
                 {hiddenThreads.map((thread) => (
                   <button
-                    type="button"
+                    type="button" disabled={locked}
                     key={thread.id}
                     role="menuitem"
                     title={thread.preview}

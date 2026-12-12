@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   codexApprovalOptions,
@@ -62,6 +62,7 @@ import {
   VoicePanel
 } from "./mediaPanels.jsx";
 import ThreadTabs from "./threadTabs.jsx";
+import { createDraftStore, draftKey } from "./threadDrafts.js";
 import RosterView from "./rosterView.jsx";
 import { useCodexEvents } from "./useCodexEvents.js";
 import { usePromptDialog } from "./usePromptDialog.jsx";
@@ -1495,7 +1496,12 @@ function ChatWindow({ bootstrap }) {
   const [historyHasMore, setHistoryHasMore] = useState(Boolean(bootstrap.historyHasMore));
   const [loadingPreviousMessages, setLoadingPreviousMessages] = useState(false);
   const [transcriptRenderLimit, setTranscriptRenderLimit] = useState(transcriptInitialRenderLimit);
-  const [draft, setDraft] = useState("");
+  const draftStore = useMemo(() => createDraftStore(), []);
+  const [draftOwner, setDraftOwner] = useState(() => draftKey(initialContact, initialContact.threadId));
+  const [draft, setDraft] = useState(() => draftStore.read(draftOwner));
+  const [legacyDraft, setLegacyDraft] = useState(() => initialContact.kind === "project" && initialContact.threadId
+    ? draftStore.read(draftKey(initialContact))
+    : "");
   const [promptHistory, setPromptHistory] = useState([]);
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const [historySearchQuery, setHistorySearchQuery] = useState("");
@@ -1507,6 +1513,8 @@ function ChatWindow({ bootstrap }) {
   const [conversations, setConversations] = useState(bootstrap.conversations);
   const [threadsLoading, setThreadsLoading] = useState(() => isCodexHistoryContact(contact) && !bootstrap.conversations);
   const [threadsLoadError, setThreadsLoadError] = useState("");
+  const [switchingThread, setSwitchingThread] = useState(false);
+  const switchingThreadRef = useRef(false);
   const [chatSettings, setChatSettings] = useState(bootstrap.settings ?? {});
   const [codexModels, setCodexModels] = useState([]);
   const [conversationZoom, setConversationZoom] = useState(1);
@@ -1652,7 +1660,7 @@ function ChatWindow({ bootstrap }) {
     [messages, transcriptRenderLimit]
   );
   const promptHistoryKey = `codexMessenger.promptHistory.${contact.id}`;
-  const draftStorageKey = `codexMessenger.draft.${contact.id}`;
+  const draftStorageKey = draftKey(contact, activeThreadId);
   const filteredPromptHistory = useMemo(() => {
     const search = historySearchQuery.trim().toLowerCase();
     return promptHistory.filter((entry) => !search || entry.toLowerCase().includes(search)).slice(0, 8);
@@ -1671,7 +1679,7 @@ function ChatWindow({ bootstrap }) {
     setActiveContact(initialContact);
   }, [initialContact.id, initialContact.threadId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     historyGenerationRef.current += 1;
     loadingPreviousMessagesRef.current = false;
     setLoadingPreviousMessages(false);
@@ -1704,20 +1712,25 @@ function ChatWindow({ bootstrap }) {
     }
     setHistorySearchOpen(false);
     setHistorySearchQuery("");
-    try {
-      setDraft(window.localStorage.getItem(draftStorageKey) || "");
-    } catch {
-      setDraft("");
-    }
   }, [draftStorageKey, promptHistoryKey]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(draftStorageKey, draft);
-    } catch {
-      // Draft recovery is best effort.
+  useLayoutEffect(() => {
+    // Never write the text visible during a tab transition to the destination.
+    if (draftOwner !== draftStorageKey) {
+      setDraft(draftStore.read(draftStorageKey));
+      setDraftOwner(draftStorageKey);
+    } else {
+      draftStore.write(draftOwner, draft);
     }
-  }, [draft, draftStorageKey]);
+  }, [draft, draftOwner, draftStorageKey, draftStore]);
+
+  function recoverProjectDraft() {
+    if (!legacyDraft || draft || switchingThreadRef.current || sendingRef.current) return;
+    if (draftStore.write(draftStorageKey, legacyDraft)) draftStore.write(draftKey(initialContact), "");
+    setDraft(legacyDraft);
+    setLegacyDraft("");
+    textareaRef.current?.focus();
+  }
 
   useEffect(() => {
     setProfile(bootstrap.profile);
@@ -2053,7 +2066,7 @@ function ChatWindow({ bootstrap }) {
 
   async function sendItems(items, displayText, options = {}) {
     const cleanText = String(displayText ?? "").trim();
-    if (!items.length || !cleanText || sendingRef.current) return null;
+    if (!items.length || !cleanText || sendingRef.current || switchingThreadRef.current) return null;
     sendingRef.current = true;
     setSending(true);
     const context = { ...activeContextRef.current };
@@ -2072,6 +2085,13 @@ function ChatWindow({ bootstrap }) {
       if (result?.threadId) {
         setActiveThreadId(result.threadId);
         if (!activeThreadId) {
+          // A first accepted send assigns a thread to an existing composer.
+          // Preserve edits typed while the send was pending.
+          const assignedKey = draftKey(contact, result.threadId);
+          if (assignedKey !== draftStorageKey) {
+            draftStore.write(draftStorageKey, "");
+            setDraftOwner(assignedKey);
+          }
           setHistoryCursor(messages.length + 1);
           setHistoryHasMore(false);
         }
@@ -2107,7 +2127,7 @@ function ChatWindow({ bootstrap }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (sendingRef.current || isCompositionEvent(event)) return;
+    if (sendingRef.current || switchingThreadRef.current || isCompositionEvent(event)) return;
     const input = messageInputForDraft(draft, draftAttachments);
     const sentStructuredInputs = structuredInputs.filter((item) => draft.includes((item.type === "skill" ? "$" : "@") + item.name));
     input.items.push(...sentStructuredInputs);
@@ -2701,45 +2721,39 @@ function ChatWindow({ bootstrap }) {
   }
 
   async function openThreadTab(threadId) {
-    if (!threadId || threadId === activeThreadId) return;
-    const previousThreadId = activeThreadId;
-    setActiveThreadId(threadId);
-    if (currentProject) {
-      let result = null;
-      try {
-        result = await api.loadThread({ contactId: contact.id, threadId });
-      } catch (error) {
-        reportRendererError("conversation.loadThread.error", error, { contactId: contact.id, threadId });
-        setActiveThreadId(previousThreadId);
-        setMessages((current) => [...current, makeMessage("system", "system", `Impossible de charger ce fil: ${errorMessage(error)}`)]);
+    if (!threadId || threadId === activeThreadId || switchingThreadRef.current || sendingRef.current) return;
+    switchingThreadRef.current = true;
+    setSwitchingThread(true);
+    try {
+      if (!currentProject) {
+        await api.switchThread(threadId);
         return;
       }
-      if (result?.ok === false) {
-        const message = result.error || "Fil indisponible";
-        reportRendererError("conversation.loadThread.rejected", new Error(message), { contactId: contact.id, threadId });
-        setActiveThreadId(previousThreadId);
-        setMessages((current) => [...current, makeMessage("system", "system", `Impossible de charger ce fil: ${message}`)]);
-        return;
+      const result = await api.loadThread({ contactId: contact.id, threadId });
+      if (!result?.contact || result.ok === false || !Array.isArray(result.messages)) {
+        throw new Error(result?.error || "Fil indisponible");
       }
-      setObservedCollaboration({ contactId: result?.contactId ?? result?.contact?.id ?? contact.id, threadId: result?.threadId ?? result?.contact?.threadId ?? threadId, mode: result?.effectiveCollaborationMode ?? null });
-      if (result?.contact) {
-        setActiveContact(result.contact);
-        setActiveThreadId(result.threadId ?? result.contact.threadId ?? threadId);
-        replaceChatContactUrl(result.contactId ?? result.contact.id);
-      }
-      if (result?.messages) {
-        stickToBottomRef.current = true;
-        setTranscriptRenderLimit(transcriptInitialRenderLimit);
-        setMessages(result.messages);
-        setHistoryCursor(result.historyCursor ?? result.messages.length);
-        setHistoryHasMore(Boolean(result.historyHasMore));
-        setTyping(false);
-        setTurnActive(false);
-      }
-      if (result?.conversations) setConversations(result.conversations);
-      return;
+      const nextId = result.contactId ?? result.contact.id;
+      const nextThread = result.threadId ?? result.contact.threadId ?? threadId;
+      setObservedCollaboration({ contactId: nextId, threadId: nextThread, mode: result.effectiveCollaborationMode ?? null });
+      setActiveContact(result.contact);
+      setActiveThreadId(nextThread);
+      replaceChatContactUrl(nextId);
+      stickToBottomRef.current = true;
+      setTranscriptRenderLimit(transcriptInitialRenderLimit);
+      setMessages(result.messages);
+      setHistoryCursor(result.historyCursor ?? result.messages.length);
+      setHistoryHasMore(Boolean(result.historyHasMore));
+      setTyping(false);
+      setTurnActive(false);
+      if (result.conversations) setConversations(result.conversations);
+    } catch (error) {
+      reportRendererError("conversation.loadThread.error", error, { contactId: contact.id, threadId });
+      setMessages((current) => [...current, makeMessage("system", "system", `Impossible de charger ce fil: ${errorMessage(error)}`)]);
+    } finally {
+      switchingThreadRef.current = false;
+      setSwitchingThread(false);
     }
-    await api.switchThread(threadId);
   }
 
   async function openProjectTab(cwd) {
@@ -3209,6 +3223,8 @@ function ChatWindow({ bootstrap }) {
             contact={contact}
             activeThreadId={activeThreadId}
             loading={threadsLoading}
+            switching={switchingThread}
+            locked={sending || switchingThread}
             loadingError={threadsLoadError}
             isHistoryContact={isCodexHistoryContact(contact)}
             onOpenProject={openProjectTab}
@@ -3291,6 +3307,8 @@ function ChatWindow({ bootstrap }) {
             onPaste={handleComposerPaste}
             onDropFiles={handleComposerDrop}
             sending={sending}
+            switching={switchingThread}
+            onRecoverDraft={legacyDraft && !draft && !sending && !switchingThread ? recoverProjectDraft : null}
             typing={turnBusy}
             onStop={interruptCurrentTurn}
             onSearch={handleSearch}

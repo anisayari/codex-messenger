@@ -23,6 +23,8 @@ export default function Composer({
   draftAttachments,
   onRemoveAttachment,
   sending = false,
+  switching = false,
+  onRecoverDraft,
   onDropFiles
 }) {
   return (
@@ -75,6 +77,9 @@ export default function Composer({
           ))}
         </div>
       ) : null}
+      {onRecoverDraft ? <div className="composer-popup">
+        <button type="button" onClick={onRecoverDraft}>Récupérer l’ancien brouillon du projet</button>
+      </div> : null}
       <textarea
         ref={textareaRef}
         aria-label={copy.chat.messageLabel || "Message à Codex"}
@@ -88,7 +93,7 @@ export default function Composer({
         onDrop={onDropFiles}
       />
       <div>
-        <button type="submit" disabled={sending || (!draft.trim() && !draftAttachments.length)}>{sending ? "Envoi…" : copy.chat.send}</button>
+        <button type="submit" disabled={sending || switching || (!draft.trim() && !draftAttachments.length)}>{sending ? "Envoi…" : copy.chat.send}</button>
         {typing ? <button type="button" onClick={onStop}>{copy.chat.stop}</button> : <button type="button" onClick={onSearch}>{copy.chat.search}</button>}
       </div>
     </form>

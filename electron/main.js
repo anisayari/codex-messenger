@@ -2983,18 +2983,13 @@ ipcMain.handle("conversation:load-thread", async (event, { contactId, threadId }
   if (thread) knownThreads.set(cleanThreadId, thread);
   const hydratedContact = contact.kind === "project" ? { ...contact, threadId: cleanThreadId } : contactFromThread(cleanThreadId);
   const targetContactId = hydratedContact.id;
-  if (!isDemoSeedThreadId(cleanThreadId)) {
-    threadByContact.set(targetContactId, cleanThreadId);
-    contactByThread.set(cleanThreadId, targetContactId);
-  }
-  let historyPage = thread
+  const historyPage = thread
     ? threadHistoryPageFromThread(thread, hydratedContact)
     : await threadHistoryPageFromServer(cleanThreadId, hydratedContact, { limit: codexHistoryPageSize });
   if (!thread && !isDemoSeedThreadId(cleanThreadId)) {
     await ensureLoadedThread(targetContactId, cleanThreadId, contact, codexOptions);
   }
-  retargetChatWindow(event, targetContactId);
-  return {
+  const result = {
     ok: true,
     threadId: cleanThreadId,
     contactId: targetContactId,
@@ -3005,6 +3000,14 @@ ipcMain.handle("conversation:load-thread", async (event, { contactId, threadId }
     historyHasMore: historyPage.historyHasMore,
     conversations: await conversationBrowser()
   };
+  // Only publish the new send target once all fallible reads have succeeded.
+  // A failed switch must leave a project window on its previous thread.
+  if (!retargetChatWindow(event, targetContactId)) return { ok: false, error: "Fenêtre indisponible" };
+  if (!isDemoSeedThreadId(cleanThreadId)) {
+    threadByContact.set(targetContactId, cleanThreadId);
+    contactByThread.set(cleanThreadId, targetContactId);
+  }
+  return result;
 });
 
 ipcMain.handle("conversation:load-previous-messages", async (_event, { contactId, threadId, cursor, limit } = {}) => {
@@ -3198,18 +3201,21 @@ async function performConversationSend(contactId, items) {
       threadId,
       itemTypes: cleanItems.map((item) => item.type)
     });
+    // A sidebar refresh can fail independently of an accepted turn. Never
+    // suggest a retry for an input that Codex has already received.
+    const refreshTabs = () => conversationBrowser().catch(() => null);
     const activeTurnId = activeTurnByThread.get(threadId);
     if (activeTurnId) {
       noteTurnActivity(threadId);
       await codex.steerTurn(threadId, activeTurnId, cleanItems);
-      return { ok: true, threadId, effectiveCollaborationMode: codex.getObservedCollaborationMode(threadId), steered: true, conversations: await conversationBrowser() };
+      return { ok: true, threadId, effectiveCollaborationMode: codex.getObservedCollaborationMode(threadId), steered: true, conversations: await refreshTabs() };
     }
     const result = await codex.startTurn(threadId, cleanItems, codexOptions);
     if (result?.turn?.id) {
       activeTurnByThread.set(threadId, result.turn.id);
       trackActiveTurn(threadId, cleanContactId, result.turn.id);
     }
-    return { ok: true, threadId, effectiveCollaborationMode: codex.getObservedCollaborationMode(threadId), conversations: await conversationBrowser() };
+    return { ok: true, threadId, effectiveCollaborationMode: codex.getObservedCollaborationMode(threadId), conversations: await refreshTabs() };
   } catch (error) {
     logDebug("conversation.send.error", { contactId: cleanContactId, error: error.message });
     sendToChat(cleanContactId, "codex:error", { contactId: cleanContactId, text: error.message });

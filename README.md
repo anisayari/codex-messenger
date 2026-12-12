@@ -194,6 +194,8 @@ The Windows installer refuses to remove an application directory containing unre
 - Generated avatars for agents, projects, and recent conversations.
 - Conversation windows focused on the selected contact.
 - Project threads displayed as MSN-style tabs above the transcript, with drag reorder and delete controls.
+- Switching project tabs keeps the current conversation in place until the requested thread opens. Sending waits for a successful switch or a return to the original thread. A failed tab list refresh after an accepted message no longer suggests resending it.
+- Text drafts are local to each project thread. If local storage is unavailable, the window remembers the text until it closes. Use “Récupérer l’ancien brouillon du projet” in an empty composer to recover a draft saved by an earlier release. The button restores text without sending it. Attachments are cleared on a successful thread switch.
 - Streaming responses identified by item, plus commands, diffs, web search, plans, tool results, reasoning summaries and subagent activity.
 - Server-side conversation search, paginated occurrences, context compaction and confirmed removal of the last exchange with a real history refresh.
 - Interactive questions, modern command/file/permission approvals and MCP typed forms/URL confirmations.
