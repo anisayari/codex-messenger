@@ -31,3 +31,12 @@ test('rich diagrams bound source and reject external image/CSS resources before 
   for (const source of ['flowchart LR\nA@{img: "https://example.invalid/i.png"}', 'flowchart LR\nA@{"img": "https://example.invalid/i.png"}', 'classDef x fill:url(https://example.invalid)', '@import "https://example.invalid"']) assert.throws(() => assertRichSource(source, 'mermaid'), /ressources externes/);
   assert.throws(() => assertRichSource('x'.repeat(maximumRichSourceLength+1), 'math'), /limite/);
 });
+
+test('continued lists keep the first number, including zero, and distinguish plus bullets', () => {
+  assert.deepEqual(parseMessageBlocks('8. Huit\n9. Neuf\n+ Suite\n0) Zéro'), [
+    { type: 'ordered-list', start: 8, items: ['Huit', 'Neuf'] },
+    { type: 'list', items: ['Suite'] },
+    { type: 'ordered-list', start: 0, items: ['Zéro'] },
+  ]);
+  assert.equal(parseMessageBlocks('1234567890. Numéro')[0].type, 'paragraph');
+});

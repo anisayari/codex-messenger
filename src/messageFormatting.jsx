@@ -224,7 +224,7 @@ export function renderFormattedMessageText(text) {
     }
     const ListTag = block.type === "ordered-list" ? "ol" : "ul";
     return (
-      <ListTag key={`list-${index}`}>
+      <ListTag start={block.start} key={`list-${index}`}>
         {block.items.map((item, itemIndex) => (
           <li key={`item-${index}-${itemIndex}`}>{renderInlineFormattedText(item, `item-${index}-${itemIndex}`)}</li>
         ))}

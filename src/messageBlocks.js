@@ -39,14 +39,17 @@ export function parseMessageBlocks(text) {
     if (heading) { flushParagraph(); flushList(); blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] }); continue; }
     const quote = line.match(/^\s*>\s+(.+)$/);
     if (quote) { flushParagraph(); flushList(); blocks.push({ type: 'quote', text: quote[1] }); continue; }
-    const bullet = line.match(/^\s*[-*]\s+(.+)$/);
-    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+    const ordered = line.match(/^\s*(\d{1,9})[.)]\s+(.+)$/);
     if (bullet || ordered) {
       flushParagraph();
       const type = ordered ? 'ordered-list' : 'list';
       if (list && list.type !== type) flushList();
-      if (!list) list = { type, items: [] };
-      list.items.push((bullet ?? ordered)[1]);
+      if (!list) {
+        list = { type, items: [] };
+        if (ordered) list.start = Number(ordered[1]);
+      }
+      list.items.push(ordered ? ordered[2] : bullet[1]);
       continue;
     }
     flushList(); paragraph.push(line);
