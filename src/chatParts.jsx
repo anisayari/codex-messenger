@@ -1,5 +1,5 @@
 import React from "react";
-import { localFilePathForHref } from "./messageLinks.js";
+import { localFilePath, localFileUrl } from "./messageLinks.js";
 
 function imageCommandStatusLabel(status) {
   const clean = String(status ?? "").trim().toLowerCase();
@@ -60,10 +60,7 @@ function sourceForAttachment(attachment, type) {
   if (/^https?:\/\//i.test(source)) return source;
   if (type === "image" && /^data:image\/[a-z0-9.+-]+;base64,/i.test(source)) return source;
   if (type === "audio" && /^data:audio\/[a-z0-9.+-]+;base64,/i.test(source)) return source;
-  const filePath = localFilePathForHref(attachment.path || source);
-  if (!filePath) return "";
-  const encoded = encodeURI(filePath.replace(/\\/g, "/")).replace(/[#?]/g, (character) => encodeURIComponent(character));
-  return /^[a-z]:\//i.test(encoded) ? "file:///" + encoded : "file://" + encoded;
+  return localFileUrl(attachment.path || source);
 }
 
 function MessageAttachments({ message, onOpenAttachment }) {
@@ -81,8 +78,8 @@ function MessageAttachments({ message, onOpenAttachment }) {
         <img className="message-attachment" src={attachment.src} alt={attachment.name || "Image de la conversation"} loading="lazy" draggable="false" />
       </button>)}
     </div> : null}
-    {audio.map((attachment, index) => <div key={attachment.src + index}><audio className="message-audio" controls src={attachment.src} aria-label={attachment.name || "Clip audio"} />{attachment.path ? <button type="button" className="message-file" onClick={() => onOpenAttachment?.(attachment)}>Ouvrir le clip audio</button> : null}</div>)}
-    {attachments.filter((attachment) => attachment.type === "file").map((attachment, index) => <button className="message-file" type="button" key={(attachment.path || attachment.name) + index} onClick={() => onOpenAttachment?.(attachment)} disabled={!attachment.path}>{attachment.name || "Fichier local"}</button>)}
+    {audio.map((attachment, index) => <div key={attachment.src + index}><audio className="message-audio" controls src={attachment.src} aria-label={attachment.name || "Clip audio"} />{localFilePath(attachment.path) ? <button type="button" className="message-file" onClick={() => onOpenAttachment?.(attachment)}>Ouvrir le clip audio</button> : null}</div>)}
+    {attachments.filter((attachment) => attachment.type === "file").map((attachment, index) => <button className="message-file" type="button" key={(attachment.path || attachment.name) + index} onClick={() => onOpenAttachment?.(attachment)} disabled={!localFilePath(attachment.path)}>{attachment.name || "Fichier local"}</button>)}
   </>;
 }
 

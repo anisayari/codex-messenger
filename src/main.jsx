@@ -19,6 +19,7 @@ import {
   statusOptions,
   statusOptionsFor
 } from "./i18n.js";
+import { localFilePath, localFileUrl } from "./messageLinks.js";
 import msnDisplayPictures from "./msnDisplayPictures.js";
 import msnBackgrounds, { getMsnBackground } from "./msnBackgrounds.js";
 import msnEmoticons from "./msnEmoticons.js";
@@ -312,10 +313,6 @@ function blobToDataUrl(blob) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
-}
-
-function localFileUrl(filePath) {
-  return `file:///${String(filePath).replace(/\\/g, "/")}`;
 }
 
 function hashString(value = "") {
@@ -1695,6 +1692,7 @@ function ChatWindow({ bootstrap }) {
     setStructuredInputs([]);
     setSearchResults(null);
     setDraftAttachments([]);
+    setMediaError("");
   }, [contact.id, contact.threadId]);
 
   useEffect(() => {
@@ -2093,19 +2091,8 @@ function ChatWindow({ bootstrap }) {
     }
   }
 
-  function localPathFromFileUrl(src) {
-    try {
-      const url = new URL(String(src || ""));
-      if (url.protocol !== "file:") return "";
-      const decoded = decodeURIComponent(url.pathname);
-      return /^[A-Z]:\//i.test(decoded.slice(1)) ? decoded.slice(1) : decoded;
-    } catch {
-      return "";
-    }
-  }
-
   async function openMessageAttachment(attachment) {
-    const targetPath = attachment?.path || localPathFromFileUrl(attachment?.src);
+    const targetPath = localFilePath(attachment?.path || attachment?.src);
     if (targetPath) {
       const result = await api.app.openPath(targetPath);
       if (!result?.ok) setMessages((current) => [...current, makeMessage("system", "system", result?.error || "Image impossible a ouvrir.")]);
@@ -2143,6 +2130,7 @@ function ChatWindow({ bootstrap }) {
     setDraft((current) => current === originalDraft ? "" : current);
     setStructuredInputs((current) => current.filter((item) => !sentStructuredInputs.includes(item)));
     const sentPaths = new Set(input.attachments.map((attachment) => attachment.path));
+    if (sentPaths.size) setMediaError("");
     setDraftAttachments((current) => current.filter((attachment) => !sentPaths.has(attachment.path)));
   }
 
@@ -2269,7 +2257,7 @@ function ChatWindow({ bootstrap }) {
   async function prepareDroppedFiles(files) {
     const context = { ...activeContextRef.current };
     const capacity = maximumDraftAttachments - draftAttachments.length;
-    if (files.length > capacity) setMediaError(`Maximum ${maximumDraftAttachments} pièces jointes par message.`);
+    let batchError = files.length > capacity ? `Maximum ${maximumDraftAttachments} pièces jointes par message.` : "";
     const attachments = [];
     for (const file of files.slice(0, Math.max(0, capacity))) {
       try {
@@ -2283,10 +2271,12 @@ function ChatWindow({ bootstrap }) {
         const isImage = file.type.startsWith("image/");
         attachments.push({ type: isImage ? "image" : "file", path: filePath, name: file.name || "image.png", src: isImage ? localFileUrl(filePath) : "" });
       } catch (error) {
-        setMediaError(error.message);
+        batchError = error.message;
       }
     }
-    if (context.contactId === activeContextRef.current.contactId && context.threadId === activeContextRef.current.threadId && attachments.length) addDraftAttachments(attachments);
+    if (context.contactId !== activeContextRef.current.contactId || context.threadId !== activeContextRef.current.threadId) return;
+    setMediaError(batchError);
+    if (attachments.length) addDraftAttachments(attachments);
   }
 
   async function handleComposerDrop(event) {
@@ -2515,6 +2505,7 @@ function ChatWindow({ bootstrap }) {
       const file = await api.pickFile({ title: "Joindre un fichier" });
       if (!file || file.canceled || context.contactId !== activeContextRef.current.contactId || context.threadId !== activeContextRef.current.threadId) return;
       if (!file.path) throw new Error(file.error || "Fichier impossible à préparer.");
+      setMediaError("");
       addDraftAttachments([{ type: file.isImage ? "image" : "file", path: file.path, name: file.name, src: file.isImage ? localFileUrl(file.path) : "" }]);
     } catch (error) {
       setMediaError(error.message);
@@ -3312,7 +3303,10 @@ function ChatWindow({ bootstrap }) {
             slashMatches={slashMatches}
             onRunSlashCommand={runSlashCommand}
             draftAttachments={draftAttachments}
-            onRemoveAttachment={(index) => setDraftAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+            onRemoveAttachment={(index) => {
+              setMediaError("");
+              setDraftAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index));
+            }}
           />
         </div>
         <aside className="chat-side">

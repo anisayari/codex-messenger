@@ -2,7 +2,7 @@ import React from "react";
 import { parseMessageBlocks } from "./messageBlocks.js";
 import { RichMessageBlock } from "./richMessageBlock.jsx";
 import msnEmoticons from "./msnEmoticons.js";
-import { localFilePathForHref, normalizeMarkdownHref } from "./messageLinks.js";
+import { localFilePathForHref, localFileUrl, normalizeMarkdownHref } from "./messageLinks.js";
 
 export const animatedInlineEmoticons = [];
 const inlineEmoticons = msnEmoticons;
@@ -44,22 +44,13 @@ function isSafeExternalHref(href) {
   return protocol === "http" || protocol === "https" || protocol === "mailto";
 }
 
-function encodeFilePathForImage(pathValue) {
-  const normalized = String(pathValue ?? "").trim().replace(/\\/g, "/");
-  if (!normalized) return "";
-  const encoded = encodeURI(normalized).replace(/[#?]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  if (/^[a-zA-Z]:\//.test(normalized)) return `file:///${encoded}`;
-  if (normalized.startsWith("/")) return `file://${encoded}`;
-  return "";
-}
-
 function imageSrcForHref(href) {
   const text = String(href ?? "").trim();
   if (!text) return "";
   const protocol = protocolForHref(text);
-  if (protocol === "http" || protocol === "https" || protocol === "file") return text;
+  if (protocol === "http" || protocol === "https") return text;
   if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(text)) return text;
-  return encodeFilePathForImage(text);
+  return localFileUrl(text);
 }
 
 function internalMentionKind(href) {
